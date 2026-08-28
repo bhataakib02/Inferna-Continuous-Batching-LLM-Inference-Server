@@ -322,9 +322,9 @@ async def run_load_test(
 # ─── Report Writing ───────────────────────────────────────────────────────────
 
 
-def write_report(report: BenchmarkReport, out_dir: str) -> None:
+def write_report(report: BenchmarkReport, out_dir: str, accelerator: str = "unknown") -> None:
     """Writes results to benchmarks/results/<run_id>/:
-    - env.json (hardware/environment)
+    - env.json (hardware/environment, including accelerator label)
     - workload_spec.json (workload config, for reproducibility)
     - summary.json (aggregated metrics)
     - raw_events.jsonl (per-request results)
@@ -337,6 +337,8 @@ def write_report(report: BenchmarkReport, out_dir: str) -> None:
 
     # Environment info
     env_info = {
+        "accelerator": accelerator,
+        "simulated": False,
         "gpu": _get_gpu_info(),
         "cuda_version": _get_cuda_version(),
         "pytorch_version": _get_pytorch_version(),
@@ -508,6 +510,69 @@ def _get_git_hash() -> str:
         return "unknown"
 
 
+# ─── GPU gate ──────────────────────────────────────────────────────────────────
+
+GPU_REQUIRED_MESSAGE = (
+    "\n"
+    "==================================================================\n"
+    " REAL BENCHMARKS REQUIRE A CUDA GPU\n"
+    "==================================================================\n"
+    " torch.cuda.is_available() == False on this machine.\n"
+    "\n"
+    " Inferna's published/target benchmark numbers are GPU numbers.\n"
+    " Running this harness on CPU would produce CPU-only measurements\n"
+    " that are NOT comparable and MUST NOT be recorded as real results.\n"
+    "\n"
+    " This command has therefore refused to run and wrote NO result files.\n"
+    "\n"
+    " To run real benchmarks, copy the repo to a CUDA GPU instance and run:\n"
+    "\n"
+    "   # 1. install runtime deps (includes CUDA torch, bitsandbytes)\n"
+    "   pip install -r requirements.txt\n"
+    "   # 2. start the server (see docs/DEPLOYMENT.md)\n"
+    "   MODEL_PATH=<hf-model> QUANTIZATION=fp16 \\\n"
+    "       uvicorn src.api.app:app --host 0.0.0.0 --port 8000\n"
+    "   # 3. run each config x3 with the same seed/workload:\n"
+    "   for cfg in baseline static_batching continuous_batching int8 int4; do\n"
+    "     for i in 0 1 2; do\n"
+    "       python -m benchmarks.load_test --config $cfg \\\n"
+    "         --workload_spec benchmarks/workload_spec.json \\\n"
+    "         --seed 42 --out benchmarks/results/\n"
+    "     done\n"
+    "   done\n"
+    "\n"
+    " To intentionally benchmark CPU behaviour (NOT a GPU result), pass\n"
+    " --allow-cpu; such runs are tagged accelerator=cpu in env.json.\n"
+    "==================================================================\n"
+)
+
+
+def cuda_available() -> bool:
+    try:
+        import torch
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
+def enforce_gpu_gate(allow_cpu: bool) -> str:
+    """Return the accelerator label ('cuda' or 'cpu'), or exit(2) with a clear
+    message if CUDA is unavailable and CPU was not explicitly allowed.
+
+    Never writes result files when it exits — the caller must call this BEFORE
+    running any benchmark.
+    """
+    if cuda_available():
+        return "cuda"
+    if allow_cpu:
+        print("WARNING: running benchmark on CPU (--allow-cpu). "
+              "These are NOT GPU results and are tagged accelerator=cpu.",
+              file=sys.stderr)
+        return "cpu"
+    print(GPU_REQUIRED_MESSAGE, file=sys.stderr)
+    sys.exit(2)
+
+
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 
@@ -529,8 +594,14 @@ def main():
     parser.add_argument("--concurrency", type=int, default=32)
     parser.add_argument("--out", default="benchmarks/results/", help="Output directory")
     parser.add_argument("--workload_spec", default=None, help="Path to workload_spec.json (overrides defaults)")
+    parser.add_argument("--allow-cpu", dest="allow_cpu", action="store_true",
+                        help="Permit running on CPU (results tagged accelerator=cpu; NOT GPU results)")
 
     args = parser.parse_args()
+
+    # GPU gate: refuse to produce results on CPU unless explicitly allowed.
+    # Must happen BEFORE any workload runs or files are written.
+    accelerator = enforce_gpu_gate(args.allow_cpu)
 
     if args.duration:
         args.n_requests = int(args.rate * args.duration)
@@ -586,9 +657,11 @@ def main():
         concurrency=args.concurrency,
     ))
     report.config = args.config
+    # Make it unmistakable these are real (non-simulated) runs, and never "sim_".
+    report.run_id = f"real_{args.config}_{report.run_id}"
 
     # Write the report
-    write_report(report, args.out)
+    write_report(report, args.out, accelerator=accelerator)
 
     # Also save workload spec alongside results
     run_dir = Path(args.out) / report.run_id
