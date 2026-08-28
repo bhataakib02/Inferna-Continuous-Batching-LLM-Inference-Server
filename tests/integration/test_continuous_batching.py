@@ -19,6 +19,11 @@ os.environ.setdefault("USE_TF", "0")
 pytest.importorskip("torch")
 pytest.importorskip("transformers")
 
+# These tests load a real (tiny) HF model and drive the real worker loop. Mark
+# the whole module so the suite is honestly partitionable:
+#   `pytest -m "not model"` skips them.
+pytestmark = pytest.mark.model
+
 from src.engine.engine import InferenceEngine  # noqa: E402
 from src.kv_cache.manager import KVCacheManager  # noqa: E402
 from src.scheduler.policy import FIFOPolicy  # noqa: E402

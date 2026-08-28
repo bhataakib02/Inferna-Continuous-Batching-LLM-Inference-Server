@@ -91,7 +91,7 @@ This strict ownership model is what makes NFR-9 (unit-testability) achievable �
 docker-compose.yml
 ├── inferna-server        # the inference server container (CUDA base image)
 ├── prometheus             # scrapes /metrics every 5s
-└── grafana                 # dashboard, provisioned from monitoring/dashboard.json
+└── grafana                 # dashboard, provisioned from monitoring/grafana/dashboards/dashboard.json
 ```
 - `inferna-server` built from an NVIDIA CUDA base image with PyTorch installed; model weights mounted as a volume (not baked into the image, to keep image size sane and avoid re-pushing images on every model swap).
 - Config (model path, quantization mode, batch limits, API key) injected via environment variables, documented in `.env.example`.

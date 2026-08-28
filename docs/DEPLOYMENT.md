@@ -11,7 +11,7 @@ Requires a CUDA-capable GPU with drivers matching the PyTorch build in `requirem
 
 ## 2. Docker (single container, dev)
 ```bash
-docker build -t inferna:dev -f docker/Dockerfile .
+docker build -t inferna:dev -f deploy/docker/Dockerfile .
 docker run --gpus all -p 8000:8000 --env-file .env inferna:dev
 ```
 

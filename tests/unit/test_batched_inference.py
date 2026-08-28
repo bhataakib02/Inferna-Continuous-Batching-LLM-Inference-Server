@@ -20,6 +20,10 @@ os.environ.setdefault("USE_TF", "0")
 torch = pytest.importorskip("torch")
 pytest.importorskip("transformers")
 
+# These tests load a real (tiny) HF model. Mark the whole module so the suite
+# is honestly partitionable:  `pytest -m "not model"` skips them.
+pytestmark = pytest.mark.model
+
 from src.engine.engine import InferenceEngine  # noqa: E402
 from src.engine.sampling import sample_token  # noqa: E402
 from src.scheduler.request import Sequence, SamplingParams  # noqa: E402

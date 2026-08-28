@@ -49,8 +49,8 @@ Ready-to-use assets for demo and interview scenarios:
 
 | Asset | Location | Notes |
 |---|---|---|
-| Burst demo (PowerShell) | `scripts/demo_burst.ps1` | Fires 20 concurrent requests, reports per-request latency and summary stats |
-| Burst demo (Bash/Linux) | `scripts/demo_burst.sh` | Same as above, for Linux/macOS/WSL environments |
+| Burst demo (PowerShell) | `scripts/development/demo_burst.ps1` | Fires 20 concurrent requests, reports per-request latency and summary stats |
+| Burst demo (Bash/Linux) | `scripts/development/demo_burst.sh` | Same as above, for Linux/macOS/WSL environments |
 | Benchmark results | `benchmarks/results/` | Full benchmark data (throughput, latency percentiles, GPU memory) |
 | README results table | `README.md` | Summary comparison table filled from benchmark data |
 

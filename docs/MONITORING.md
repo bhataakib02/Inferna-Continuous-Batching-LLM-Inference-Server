@@ -17,7 +17,7 @@
 
 Histogram bucket boundaries are fixed per `design.md §5` (not framework defaults) to resolve the latency range actually observed in benchmarking.
 
-## 2. Grafana Dashboard (`monitoring/dashboard.json`, auto-provisioned)
+## 2. Grafana Dashboard (`monitoring/grafana/dashboards/dashboard.json`, auto-provisioned)
 Panels:
 1. **Throughput** — tokens/sec, rolling 1-min window.
 2. **Latency percentiles** — p50/p90/p99 for TTFT and TPOT, two separate panels (per `design.md §5`'s rationale for not conflating them).
@@ -25,7 +25,7 @@ Panels:
 4. **GPU memory & KV-cache utilization** — shows paging behavior; a flat, high utilization line with low fragmentation is the target signature.
 5. **Request outcomes** — completed/failed/rejected counts, for spotting backpressure kicking in.
 
-## 3. Alerting Rules (`monitoring/alerts.yml`, optional but included for completeness)
+## 3. Alerting Rules (`monitoring/prometheus/alerts.yml`, optional but included for completeness)
 | Alert | Condition | Rationale |
 |---|---|---|
 | `HighQueueDepth` | `inferna_queue_depth > QUEUE_MAX_DEPTH * 0.8` for 1m | Early warning before requests start getting rejected |
