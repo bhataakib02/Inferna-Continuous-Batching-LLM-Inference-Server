@@ -53,13 +53,19 @@ gpu_memory_gauge = Gauge(
 
 kv_cache_utilization_gauge = Gauge(
     "inferna_kv_cache_utilization",
-    "Fraction of KV-cache pages allocated (0.0-1.0)",
+    "Fraction of KV-cache blocks allocated (0.0-1.0), from the physical paged cache",
     registry=REGISTRY,
 )
 
-kv_cache_fragmentation_gauge = Gauge(
-    "inferna_kv_cache_fragmentation",
-    "Estimated internal fragmentation",
+kv_pages_allocated_gauge = Gauge(
+    "inferna_kv_pages_allocated",
+    "Number of physical KV-cache blocks currently allocated",
+    registry=REGISTRY,
+)
+
+kv_pages_free_gauge = Gauge(
+    "inferna_kv_pages_free",
+    "Number of physical KV-cache blocks currently free",
     registry=REGISTRY,
 )
 
@@ -170,9 +176,10 @@ def kv_utilization_gauge_set(utilization: float) -> None:
     kv_cache_utilization_gauge.set(utilization)
 
 
-def kv_fragmentation_gauge_set(fragmentation: float) -> None:
-    """Updates the KV-cache fragmentation gauge."""
-    kv_cache_fragmentation_gauge.set(fragmentation)
+def kv_pages_set(allocated: int, free: int) -> None:
+    """Updates the physical KV block allocated/free gauges."""
+    kv_pages_allocated_gauge.set(allocated)
+    kv_pages_free_gauge.set(free)
 
 
 def get_metrics_text() -> bytes:

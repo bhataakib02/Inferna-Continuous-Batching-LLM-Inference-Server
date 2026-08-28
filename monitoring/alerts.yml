@@ -9,13 +9,13 @@ groups:
         annotations:
           summary: "Queue depth approaching limit"
 
-      - alert: HighFragmentation
-        expr: inferna_kv_cache_fragmentation > 0.3
+      - alert: HighKVCacheUtilization
+        expr: inferna_kv_cache_utilization > 0.9
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "KV-cache fragmentation elevated"
+          summary: "KV-cache blocks nearly exhausted (admission may stall)"
 
       - alert: ElevatedP99Latency
         expr: histogram_quantile(0.99, rate(inferna_total_latency_ms_bucket[5m])) > 5000

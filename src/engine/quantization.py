@@ -19,12 +19,67 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 
+class QuantizationUnavailableError(RuntimeError):
+    """Raised when a quantization mode's hardware/library requirements are unmet."""
+
+
+def cuda_available() -> bool:
+    try:
+        return bool(torch.cuda.is_available())
+    except Exception:
+        return False
+
+
+def bitsandbytes_available() -> bool:
+    try:
+        import bitsandbytes  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def check_quantization_support(mode: Literal["fp16", "int8", "int4"]) -> tuple[bool, str]:
+    """Return (supported, reason) for a quantization mode in THIS environment.
+
+    - fp16: supported anywhere (falls back to fp32 math on CPU; usable for
+      correctness but not representative of GPU fp16 performance).
+    - int8/int4: require BOTH a CUDA GPU and the bitsandbytes library. On a
+      CPU-only machine these are reported as unsupported with a clear reason.
+    """
+    if mode == "fp16":
+        return True, "fp16 supported (fp32 on CPU)"
+    if mode in ("int8", "int4"):
+        problems = []
+        if not cuda_available():
+            problems.append("no CUDA GPU (torch.cuda.is_available() == False)")
+        if not bitsandbytes_available():
+            problems.append("bitsandbytes not installed")
+        if problems:
+            return False, f"{mode} requires " + " and ".join(problems)
+        return True, f"{mode} supported"
+    return False, f"unknown mode {mode!r}"
+
+
+def require_quantization_support(mode: Literal["fp16", "int8", "int4"]) -> None:
+    """Raise QuantizationUnavailableError if the mode can't run here."""
+    ok, reason = check_quantization_support(mode)
+    if not ok:
+        raise QuantizationUnavailableError(
+            f"Quantization mode {mode!r} is not available: {reason}. "
+            f"INT8/INT4 must be run on a CUDA GPU with bitsandbytes installed "
+            f"(pip install bitsandbytes). See docs/BENCHMARKING.md."
+        )
+
+
 def load_quantized_model(
     model_path: str,
     mode: Literal["int8", "int4"],
     device_map: str = "auto",
 ):
     """Loads a quantized model from the given path.
+
+    Raises QuantizationUnavailableError early (before download) if the
+    environment cannot support the requested quantization mode.
 
     Args:
         model_path: HuggingFace model ID or local path.
@@ -34,6 +89,7 @@ def load_quantized_model(
     Returns:
         Tuple of (model, tokenizer, load_time_s, memory_mb).
     """
+    require_quantization_support(mode)
     start = time.perf_counter()
 
     load_kwargs = {

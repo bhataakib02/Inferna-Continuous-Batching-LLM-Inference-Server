@@ -70,6 +70,9 @@ def get_worker() -> WorkerLoop:
     if _worker is None:
         engine = get_engine()
         scheduler = get_scheduler()
+        # Ensure physical KV blocks are released when the scheduler evicts a
+        # completed/failed sequence.
+        scheduler.on_evict = engine.evict_kv_cache
         _worker = WorkerLoop(scheduler=scheduler, engine=engine)
         loop = asyncio.get_event_loop()
         _worker.start(loop)
@@ -273,21 +276,46 @@ async def _handle_streaming(
 
 @app.get("/metrics")
 async def metrics() -> Response:
-    """Returns Prometheus-formatted metrics text; content-type text/plain."""
+    """Returns Prometheus-formatted metrics text reflecting REAL runtime state.
+
+    KV utilization and page counts come from the engine's physical paged KV
+    cache when the engine is loaded (the actual tensor storage), falling back
+    to the scheduler's admission-accounting manager otherwise. GPU memory is
+    reported only when CUDA is actually present.
+    """
     from ..metrics.exporter import (
         get_metrics_text,
         current_batch_size_gauge_set,
         queue_depth_gauge_set,
         kv_utilization_gauge_set,
-        kv_fragmentation_gauge_set,
+        kv_pages_set,
+        gpu_memory_gauge_set,
     )
 
-    # Update gauges with current state before generating output
     if _scheduler is not None:
         current_batch_size_gauge_set(_scheduler.active_batch_size())
         queue_depth_gauge_set(_scheduler.pending_queue_depth())
-        kv_utilization_gauge_set(_scheduler.kv_manager.utilization())
-        kv_fragmentation_gauge_set(_scheduler.kv_manager.fragmentation_estimate())
+
+    # Prefer the real physical paged cache for KV metrics.
+    from ..kv_cache.paged_cache import PagedKVCache
+    paged = _engine.paged_cache if (_engine is not None and _engine.is_loaded) else None
+    if isinstance(paged, PagedKVCache):
+        allocated = paged.num_blocks - paged.num_free_blocks()
+        kv_utilization_gauge_set(paged.utilization())
+        kv_pages_set(allocated, paged.num_free_blocks())
+    elif _scheduler is not None:
+        mgr = _scheduler.kv_manager
+        allocated = mgr.total_pages - mgr.num_free_pages()
+        kv_utilization_gauge_set(mgr.utilization())
+        kv_pages_set(allocated, mgr.num_free_pages())
+
+    # Real GPU memory only when CUDA is genuinely available.
+    try:
+        import torch
+        if torch.cuda.is_available():
+            gpu_memory_gauge_set(torch.cuda.memory_allocated() / (1024 * 1024))
+    except Exception:
+        pass
 
     metrics_text = get_metrics_text()
     return Response(content=metrics_text, media_type="text/plain; version=0.0.4; charset=utf-8")
@@ -299,8 +327,8 @@ async def metrics() -> Response:
 
 @app.get("/models")
 async def models(_auth=Depends(verify_api_key)) -> dict:
-    """Lists the loaded base model and available adapters (FR-15/FR-16)."""
-    engine = get_engine() if _engine is not None else None
+    """Lists the loaded base model, the active LoRA adapter (if any), and
+    adapters discoverable on disk (FR-15/FR-16, single-adapter scope)."""
     base_model = os.environ.get("MODEL_PATH", "unknown")
     adapters = []
     adapter_dir = os.environ.get("ADAPTER_DIR", "./adapters")
@@ -309,29 +337,42 @@ async def models(_auth=Depends(verify_api_key)) -> dict:
             d for d in os.listdir(adapter_dir)
             if os.path.isdir(os.path.join(adapter_dir, d))
         ]
-    return {"base_model": base_model, "adapters": adapters}
+    active = _engine.active_adapter if _engine is not None else None
+    return {"base_model": base_model, "adapters": adapters, "active_adapter": active}
 
 
 @app.post("/adapters/{name}/load")
 async def load_adapter(name: str, _auth=Depends(verify_api_key)) -> dict:
-    """Hot-loads a LoRA adapter without reloading the base model (FR-16).
+    """Load a single LoRA adapter onto the base model via PEFT.
 
-    Adapter weights are loaded from ADAPTER_DIR/{name}/.
+    HONEST SCOPE: this loads and activates ONE adapter for subsequent requests.
+    It does NOT implement per-request multi-adapter routing. If PEFT is not
+    installed, this returns 501 rather than pretending the adapter loaded.
     """
-    import time as _time
-
     adapter_dir = os.environ.get("ADAPTER_DIR", "./adapters")
     adapter_path = os.path.join(adapter_dir, name)
 
     if not os.path.isdir(adapter_path):
+        raise HTTPException(status_code=404, detail=f"Adapter '{name}' not found in {adapter_dir}/")
+
+    engine = get_engine()
+    if not engine.peft_available():
         raise HTTPException(
-            status_code=404,
-            detail=f"Adapter '{name}' not found in {adapter_dir}/",
+            status_code=501,
+            detail="LoRA adapter loading is unavailable: the 'peft' package is not "
+                   "installed. Install it (pip install peft) to enable adapters.",
         )
+    try:
+        load_time_ms = engine.load_adapter(name, adapter_path)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to load adapter '{name}': {e}")
 
-    start = _time.perf_counter()
-    # In a full implementation, this would call engine.load_adapter(name, adapter_path)
-    # For now, record that the adapter is "loaded" (actual LoRA merging requires PEFT)
-    load_time_ms = (_time.perf_counter() - start) * 1000.0
+    return {"adapter": name, "active": True, "load_time_ms": round(load_time_ms, 1)}
 
-    return {"adapter": name, "load_time_ms": round(load_time_ms, 1)}
+
+@app.post("/adapters/unload")
+async def unload_adapter(_auth=Depends(verify_api_key)) -> dict:
+    """Detach any active LoRA adapter, restoring the base model."""
+    engine = get_engine()
+    engine.unload_adapter()
+    return {"active_adapter": None}
