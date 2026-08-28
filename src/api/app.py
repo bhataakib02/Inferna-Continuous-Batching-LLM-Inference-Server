@@ -74,9 +74,23 @@ def get_worker() -> WorkerLoop:
         # completed/failed sequence.
         scheduler.on_evict = engine.evict_kv_cache
         _worker = WorkerLoop(scheduler=scheduler, engine=engine)
-        loop = asyncio.get_event_loop()
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = asyncio.get_event_loop()
         _worker.start(loop)
     return _worker
+
+
+@app.on_event("startup")
+async def startup_event():
+    """Preload engine and start worker loop on server startup if MODEL_PATH is set."""
+    if os.environ.get("MODEL_PATH"):
+        try:
+            get_worker()
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"Startup engine initialization deferred: {e}")
 
 
 def reset_engine() -> None:
