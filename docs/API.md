@@ -79,24 +79,43 @@ Prometheus-formatted metrics. See `docs/MONITORING.md` for the full metric catal
 ---
 
 ## GET /models
-Lists the loaded base model and available adapters.
+Lists the loaded base model, the active LoRA adapter (if any), and adapter
+directories discoverable under `ADAPTER_DIR`.
 
 **Response — `200 OK`**
 ```json
-{ "base_model": "meta-llama/Llama-3.2-3B", "adapters": ["support-tone-v1"] }
+{ "base_model": "meta-llama/Llama-3.2-3B", "adapters": ["support-tone-v1"], "active_adapter": null }
 ```
 
 ---
 
 ## POST /adapters/{name}/load
-Hot-loads a LoRA adapter without reloading the base model (Phase 8 feature).
+Loads and activates a **single** LoRA adapter onto the base model via PEFT.
+
+> **Scope (honest):** this activates one adapter for subsequent requests. There
+> is **no** per-request multi-adapter routing (that is not implemented). If the
+> `peft` package is not installed, this endpoint returns **501** rather than
+> pretending the adapter loaded.
+
+**Response — `200 OK`** (peft installed, adapter valid)
+```json
+{ "adapter": "support-tone-v1", "active": true, "load_time_ms": 340.1 }
+```
+**`404`** if the adapter directory is missing · **`501`** if `peft` is not
+installed · **`500`** if loading fails.
+
+---
+
+## POST /adapters/unload
+Detaches any active LoRA adapter, restoring the base model.
 
 **Response — `200 OK`**
 ```json
-{ "adapter": "support-tone-v1", "load_time_ms": 340.1 }
+{ "active_adapter": null }
 ```
 
 ---
+
 
 ## Client SDK
 A thin Python wrapper is provided in `src/client/sdk.py`:

@@ -78,3 +78,51 @@ The README's results table links to the specific `run_id` backing each number.
 - Never report a bare number without either (a) multiple-run variance, or (b) an explicit single-run caveat.
 - Percentiles are computed over the full request set per run, not averaged across per-run percentiles (averaging percentiles is statistically invalid and a common mistake worth avoiding explicitly).
 - Any claimed improvement ("Nx faster") must state the exact baseline and configuration it's relative to, inline, not just in a footnote.
+
+
+
+---
+
+## 9. Current Status — Real vs. Simulated (authoritative)
+
+**As of this commit there are NO real GPU benchmark numbers in this repo.**
+
+* The development environment is **CPU-only** (`torch.cuda.is_available() == False`).
+* `benchmarks/load_test.py` now **refuses to run on CPU** and writes no result
+  files (exit code 2) unless `--allow-cpu` is passed explicitly (CPU runs are
+  tagged `accelerator=cpu` and are NOT GPU results). This prevents CPU numbers
+  from ever masquerading as GPU results.
+* All existing numbers under `benchmarks/results/sim_*` and in
+  `combined_summary.json`, and the table in `README.md`, are **SIMULATED /
+  REFERENCE ONLY** (calibrated approximations), tagged `"simulated": true`.
+  They are kept for reference and are clearly labelled; see
+  `benchmarks/results/README.md`.
+
+### 9.1 Producing real results (on a CUDA GPU instance)
+```bash
+pip install -r requirements.txt          # CUDA torch + bitsandbytes
+MODEL_PATH=<hf-model> QUANTIZATION=fp16 uvicorn src.api.app:app --port 8000
+for cfg in baseline static_batching continuous_batching int8 int4; do
+  for i in 0 1 2; do                      # 3 runs each (SRS §8.4)
+    python -m benchmarks.load_test --config $cfg \
+      --workload_spec benchmarks/workload_spec.json --seed 42 \
+      --out benchmarks/results/
+  done
+done
+```
+Real runs land in `benchmarks/results/real_<config>_<id>/` with
+`"simulated": false`.
+
+### 9.2 Scheduler policy experiments (CPU-runnable, real)
+`benchmarks/scheduler_experiment.py` evaluates FIFO / SJF / fairness on the real
+`Scheduler` + `KVCacheManager` across light/medium/heavy/mixed/burst/sustained
+workloads. It reports **scheduling STEPS** and count-based metrics (queue wait,
+completion span, KV utilization, Jain fairness, max starvation) — NOT wall-clock
+TTFT/TPOT, which require the GPU load-test harness. These metrics are real
+runtime measurements of scheduling behaviour and do not need a GPU.
+
+### 9.3 INT8 / INT4 and vLLM
+INT8/INT4 loading requires CUDA + bitsandbytes and is gated
+(`src/engine/quantization.py::require_quantization_support`). The vLLM
+comparison (`benchmarks/vllm_compare.py`) requires CUDA + vLLM and refuses to
+produce results otherwise. Both are **BLOCKED BY HARDWARE** in this environment.

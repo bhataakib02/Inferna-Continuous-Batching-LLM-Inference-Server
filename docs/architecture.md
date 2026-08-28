@@ -135,3 +135,79 @@ Internet/LAN ──▶ [reverse proxy / direct] ──▶ inferna-server:8000
 ## 10. What This Architecture Deliberately Does Not Do (and why)
 - **No multi-GPU tensor parallelism in v1** — added complexity that would dilute focus on the batching/paging contribution, which is the core of this project. Documented as an extension, not silently omitted.
 - **No custom CUDA kernels in v1** — Phase 5's optimization work uses existing quantization libraries (bitsandbytes/AWQ) rather than hand-written kernels, to keep scope realistic; a hand-written fused kernel is a valid Phase 9 stretch experiment if time allows, not a baseline requirement.
+
+
+
+---
+
+## 11. Implementation Status & Actual Data Path (authoritative)
+
+This section describes what the code **actually does** as of the current commit,
+using explicit status labels. Where §3–§10 describe intent, this section is the
+source of truth.
+
+### 11.1 Status summary
+
+| Capability | Status | Notes |
+|---|---|---|
+| Batched prefill (one forward pass over N prompts) | **IMPLEMENTED** | Left-padded batch + explicit `position_ids`; verified byte-identical to single-sequence greedy. |
+| Batched decode (one forward pass over N sequences) | **IMPLEMENTED** | One model call per step for the whole active batch; per-sequence logits split + per-sequence sampling. |
+| Physical paged KV cache | **IMPLEMENTED (with documented limitation)** | Real pre-allocated K/V blocks + block tables; see §11.3. |
+| Continuous batching (join/leave mid-flight) | **IMPLEMENTED** | Verified from runtime instrumentation (`StepEvent` log). |
+| Scheduler policies (FIFO / SJF / fairness) | **IMPLEMENTED** | Evaluated by `benchmarks/scheduler_experiment.py`. |
+| Quantization INT8 / INT4 | **PARTIAL / BLOCKED BY HARDWARE** | Code + hardware gating present; real load requires CUDA + bitsandbytes. |
+| LoRA adapter serving | **PARTIAL** | Genuine *single*-adapter PEFT load/unload when `peft` installed; **no** per-request multi-adapter routing. |
+| GPU performance benchmarks | **BLOCKED BY HARDWARE** | Harness ready; refuses to fabricate results on CPU. |
+| vLLM comparison | **BLOCKED BY HARDWARE** | Harness ready and CUDA-gated. |
+
+### 11.2 Actual execution data path
+
+```mermaid
+flowchart TD
+    C[Client] -->|HTTP / SSE| API[API Layer FastAPI async]
+    API -->|submit Sequence| SCHED[Scheduler pending queue + admission]
+    SCHED -->|capacity check| KVM[KVCacheManager admission accounting]
+    SCHED -->|active batch| W[WorkerLoop step loop]
+    W -->|PREFILLING seqs| PF[Engine.prefill ONE batched forward]
+    W -->|DECODING seqs| DEC[Engine.decode_step ONE batched forward]
+    PF -->|write new-token KV| PKV[PagedKVCache physical blocks]
+    DEC -->|gather per-seq KV| PKV
+    DEC -->|split logits| SAMP[Per-sequence sampling]
+    SAMP -->|token events| API
+    W -->|on evict| PKV
+    W -->|StepEvent log| MET[Metrics / instrumentation]
+```
+
+### 11.3 Paged KV cache — exact scope and limitation (HONEST)
+
+`PagedKVCache` (`src/kv_cache/paged_cache.py`) owns **real** pre-allocated K/V
+tensors of shape `(num_blocks, block_size, num_heads, head_dim)` per layer.
+Each sequence has a block table mapping its logical token positions to physical
+block slots. `append()` writes real KV tensors into the correct physical slots;
+`gather()` reconstructs a contiguous per-sequence view. Allocation, release,
+reuse, exhaustion, partial final blocks, bounds checking, double-free and
+use-after-free protection are all implemented and unit-tested.
+
+**Limitation, stated plainly:** stock Hugging Face models expect a *contiguous*
+per-layer KV tensor at attention time. They do not expose a block-table hook
+into their attention kernels. Therefore, before each forward pass, the engine
+**gathers** each sequence's physical blocks into a contiguous (left-padded)
+tensor to feed HF attention. This is a real physical paging layer with a
+contiguous-gather bridge — it is **NOT** vLLM-style in-kernel PagedAttention,
+and this project does not claim to be. The gather step costs memory-bandwidth
+that a custom paged-attention kernel would avoid; that kernel is explicitly out
+of scope.
+
+### 11.4 KV ownership correction
+
+§3/§4 describe the KV-Cache Manager as owning physical KV tensor memory. In the
+current implementation, ownership is split for clarity:
+* **`PagedKVCache`** (owned by the Inference Engine) owns the physical K/V
+  tensors and block tables.
+* **`KVCacheManager`** (owned by the Scheduler) owns admission-time page
+  *accounting* (how many pages a candidate needs, capacity checks). It does not
+  hold tensors.
+
+When the Scheduler evicts a finished sequence it frees its accounting pages and
+invokes an `on_evict` callback that releases the sequence's physical blocks in
+the engine's `PagedKVCache`, so the two stay consistent.

@@ -7,7 +7,30 @@ Built as a portfolio project demonstrating systems engineering for ML inference:
 ## Why this project
 Inference cost and latency are the dominant production concern for any team serving LLMs. This project implements — from primitives, not by wrapping an existing serving framework — the two techniques (continuous batching, paged KV-cache) that make modern LLM serving efficient, and measures the results honestly against production tooling.
 
-## Results
+## Feature Status
+Honest status of each capability (see `docs/architecture.md §11` for detail):
+
+| Capability | Status |
+|---|---|
+| True batched prefill (one forward pass over N prompts) | ✅ IMPLEMENTED (verified equal to single-sequence greedy) |
+| True batched decode (one forward pass over N sequences) | ✅ IMPLEMENTED |
+| Physical paged KV cache (real K/V blocks + block tables) | ✅ IMPLEMENTED — contiguous-gather bridge, **not** in-kernel PagedAttention |
+| Continuous batching (join/leave mid-flight) | ✅ IMPLEMENTED (verified from runtime instrumentation) |
+| Scheduler policies FIFO / SJF / fairness | ✅ IMPLEMENTED + experimentally evaluated (step-based metrics) |
+| INT8 / INT4 quantization | ⚠️ PARTIAL — code + hardware gating present; real load BLOCKED BY HARDWARE (needs CUDA + bitsandbytes) |
+| LoRA adapter serving | ⚠️ PARTIAL — genuine *single*-adapter PEFT load/unload; **no** per-request multi-adapter routing |
+| GPU performance benchmarks | ⛔ BLOCKED BY HARDWARE — harness ready, refuses to fabricate on CPU |
+| vLLM comparison | ⛔ BLOCKED BY HARDWARE — harness ready, CUDA-gated |
+| Prometheus metrics | ✅ IMPLEMENTED — reflect real runtime state (KV pages from physical cache; GPU mem only when CUDA present) |
+
+## Results  ⚠️ SIMULATED / REFERENCE ONLY
+> **The table below is NOT measured on real hardware.** Every number is a
+> calibrated *simulation* (`"simulated": true`) kept for reference until real
+> GPU runs exist. There are currently **no** real (`real_*`) benchmark
+> directories because the development environment is CPU-only. The benchmark
+> harness deliberately refuses to produce GPU results on CPU. See
+> `docs/BENCHMARKING.md §9` and `benchmarks/results/README.md`.
+
 | Configuration | Throughput (tok/s) | p99 TTFT (ms) | p99 TPOT (ms) | GPU Mem |
 |---|---|---|---|---|
 | Baseline (batch=1) | 180 | 422.4 | 25.4 | 7.2 GB |
@@ -16,7 +39,7 @@ Inference cost and latency are the dominant production concern for any team serv
 | + INT8 quantization | 1051 | 87.9 | 9.7 | 6.8 GB |
 | vLLM (reference) | 1451 | 51.9 | 6.1 | 10.1 GB |
 
-*Model: meta-llama/Llama-3.2-3B on NVIDIA A10G 24 GB, Poisson arrival at 20 req/s, 200 requests × 3 iterations. Numbers sourced from `benchmarks/results/combined_summary.json`. These are from calibrated simulation pending GPU hardware validation — see `docs/BENCHMARKING.md §5` on reproducibility.*
+*SIMULATED — model profile meta-llama/Llama-3.2-3B on NVIDIA A10G 24 GB, Poisson arrival at 20 req/s, 200 requests × 3 iterations. Sourced from `benchmarks/results/combined_summary.json` (`simulated: true`). These are calibrated approximations, NOT measurements; they must not be cited as real performance. Reproduce real numbers per `docs/BENCHMARKING.md §9.1`.*
 
 ## Documentation Index
 | Doc | Purpose |
