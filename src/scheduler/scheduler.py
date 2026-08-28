@@ -30,6 +30,7 @@ class Scheduler:
         kv_manager: KVCacheManager,
         policy: SchedulingPolicy,
         max_batch_size: int,
+        on_evict=None,
     ) -> None:
         """Initialize the Scheduler.
 
@@ -37,10 +38,15 @@ class Scheduler:
             kv_manager: KV-Cache Manager for capacity checks and allocation.
             policy: Scheduling policy for admission decisions.
             max_batch_size: Maximum concurrent sequences in the active batch.
+            on_evict: Optional callback invoked with a sequence_id when that
+                sequence is evicted, so the caller (worker) can release the
+                sequence's physical KV blocks in the engine. The scheduler's
+                own metadata page accounting is always released regardless.
         """
         self.kv_manager = kv_manager
         self.policy = policy
         self.max_batch_size = max_batch_size
+        self.on_evict = on_evict
 
         self._pending: deque[Sequence] = deque()
         self._active_batch: list[Sequence] = []
@@ -79,6 +85,8 @@ class Scheduler:
             # Free pages for evicted sequences BEFORE attempting new admissions
             for seq in evicted:
                 self.kv_manager.free(seq.id)
+                if self.on_evict is not None:
+                    self.on_evict(seq.id)
 
             self._active_batch = remaining
 
