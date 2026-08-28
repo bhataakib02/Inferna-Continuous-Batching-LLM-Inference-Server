@@ -1,0 +1,28 @@
+{
+  "run_id": "sim_int4_i1_134655",
+  "config": "int4",
+  "simulated": true,
+  "timestamp": "2026-08-26T22:42:51+0530",
+  "duration_s": 10.11,
+  "n_requests": 200,
+  "n_completed": 200,
+  "n_failed": 0,
+  "throughput_tok_per_s": 1307.64,
+  "total_tokens_generated": 11691,
+  "gpu_memory_gb": 4.2,
+  "ttft_ms": {
+    "p50": 32.14,
+    "p90": 44.31,
+    "p99": 74.78
+  },
+  "tpot_ms": {
+    "p50": 4.26,
+    "p90": 5.85,
+    "p99": 6.92
+  },
+  "total_latency_ms": {
+    "p50": 206.24,
+    "p90": 627.62,
+    "p99": 1071.39
+  }
+}

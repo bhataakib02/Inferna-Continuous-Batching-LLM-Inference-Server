@@ -1,0 +1,26 @@
+groups:
+  - name: inferna
+    rules:
+      - alert: HighQueueDepth
+        expr: inferna_queue_depth > 200
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue depth approaching limit"
+
+      - alert: HighFragmentation
+        expr: inferna_kv_cache_fragmentation > 0.3
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "KV-cache fragmentation elevated"
+
+      - alert: ElevatedP99Latency
+        expr: histogram_quantile(0.99, rate(inferna_total_latency_ms_bucket[5m])) > 5000
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "p99 latency exceeding threshold"

@@ -1,0 +1,14 @@
+{
+  "description": "Simulated benchmark workload \u2014 identical across configs for fair comparison",
+  "n_requests": 200,
+  "arrival_pattern": "poisson",
+  "rate_per_sec": 20.0,
+  "seed": 42,
+  "prompt_len_min": 10,
+  "prompt_len_max": 500,
+  "prompt_len_distribution": "mixture: 50% short (10-50), 30% medium (50-200), 20% long (200-500)",
+  "output_len_min": 10,
+  "output_len_max": 256,
+  "output_len_distribution": "mixture: 50% short (10-50), 30% medium (50-128), 20% long (128-256)",
+  "simulated": true
+}

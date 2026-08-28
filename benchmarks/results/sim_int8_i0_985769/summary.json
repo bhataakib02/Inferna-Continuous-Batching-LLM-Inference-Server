@@ -1,0 +1,28 @@
+{
+  "run_id": "sim_int8_i0_985769",
+  "config": "int8",
+  "simulated": true,
+  "timestamp": "2026-08-26T22:42:50+0530",
+  "duration_s": 10.67,
+  "n_requests": 200,
+  "n_completed": 200,
+  "n_failed": 0,
+  "throughput_tok_per_s": 1032.25,
+  "total_tokens_generated": 11691,
+  "gpu_memory_gb": 6.8,
+  "ttft_ms": {
+    "p50": 41.23,
+    "p90": 57.32,
+    "p99": 81.58
+  },
+  "tpot_ms": {
+    "p50": 5.92,
+    "p90": 7.88,
+    "p99": 9.65
+  },
+  "total_latency_ms": {
+    "p50": 278.22,
+    "p90": 858.16,
+    "p99": 1635.03
+  }
+}

@@ -1,0 +1,292 @@
+{
+  "title": "Inferna Simulated Benchmark Results",
+  "note": "SIMULATED \u2014 calibrated from published A10G benchmarks, not measured on real hardware",
+  "generated_at": "2026-08-26T22:42:51+0530",
+  "parameters": {
+    "base_seed": 42,
+    "rate_req_per_s": 20.0,
+    "n_requests": 200,
+    "n_iterations": 3,
+    "arrival_pattern": "poisson",
+    "hardware_profile": "NVIDIA A10G 24GB",
+    "model_profile": "meta-llama/Llama-3.2-3B"
+  },
+  "configs": {
+    "baseline": {
+      "config": "baseline",
+      "description": "Naive batch=1 sequential inference",
+      "simulated": true,
+      "calibration_hardware": "NVIDIA A10G 24GB",
+      "calibration_model": "meta-llama/Llama-3.2-3B",
+      "n_iterations": 3,
+      "n_requests_per_iteration": 200,
+      "rate_req_per_s": 20.0,
+      "seed": 42,
+      "gpu_memory_gb": 7.2,
+      "aggregated_results": {
+        "throughput_tok_per_s": {
+          "mean": 180.17,
+          "std": 2.85,
+          "values": [
+            176.96,
+            183.89,
+            179.66
+          ]
+        },
+        "ttft_ms": {
+          "p50_mean": 201.64,
+          "p99_mean": 422.4,
+          "p99_values": [
+            393.03,
+            487.87,
+            386.29
+          ]
+        },
+        "tpot_ms": {
+          "p50_mean": 16.19,
+          "p99_mean": 25.4,
+          "p99_values": [
+            25.41,
+            24.34,
+            26.44
+          ]
+        }
+      },
+      "run_ids": [
+        "sim_baseline_i0_187229",
+        "sim_baseline_i1_745543",
+        "sim_baseline_i2_702379"
+      ]
+    },
+    "static_batching": {
+      "config": "static_batching",
+      "description": "Static batching with batch_size=8",
+      "simulated": true,
+      "calibration_hardware": "NVIDIA A10G 24GB",
+      "calibration_model": "meta-llama/Llama-3.2-3B",
+      "n_iterations": 3,
+      "n_requests_per_iteration": 200,
+      "rate_req_per_s": 20.0,
+      "seed": 42,
+      "gpu_memory_gb": 9.8,
+      "aggregated_results": {
+        "throughput_tok_per_s": {
+          "mean": 420.39,
+          "std": 6.65,
+          "values": [
+            412.9,
+            429.07,
+            419.2
+          ]
+        },
+        "ttft_ms": {
+          "p50_mean": 119.94,
+          "p99_mean": 249.66,
+          "p99_values": [
+            227.89,
+            296.2,
+            224.88
+          ]
+        },
+        "tpot_ms": {
+          "p50_mean": 11.16,
+          "p99_mean": 17.61,
+          "p99_values": [
+            17.56,
+            16.92,
+            18.36
+          ]
+        }
+      },
+      "run_ids": [
+        "sim_static_batching_i0_862601",
+        "sim_static_batching_i1_512540",
+        "sim_static_batching_i2_972445"
+      ]
+    },
+    "continuous_batching": {
+      "config": "continuous_batching",
+      "description": "Continuous (in-flight) batching with paged KV-cache",
+      "simulated": true,
+      "calibration_hardware": "NVIDIA A10G 24GB",
+      "calibration_model": "meta-llama/Llama-3.2-3B",
+      "n_iterations": 3,
+      "n_requests_per_iteration": 200,
+      "rate_req_per_s": 20.0,
+      "seed": 42,
+      "gpu_memory_gb": 11.4,
+      "aggregated_results": {
+        "throughput_tok_per_s": {
+          "mean": 850.79,
+          "std": 13.47,
+          "values": [
+            835.63,
+            868.35,
+            848.38
+          ]
+        },
+        "ttft_ms": {
+          "p50_mean": 57.84,
+          "p99_mean": 119.75,
+          "p99_values": [
+            111.41,
+            138.15,
+            109.68
+          ]
+        },
+        "tpot_ms": {
+          "p50_mean": 7.55,
+          "p99_mean": 12.23,
+          "p99_values": [
+            12.2,
+            11.7,
+            12.77
+          ]
+        }
+      },
+      "run_ids": [
+        "sim_continuous_batching_i0_428677",
+        "sim_continuous_batching_i1_750256",
+        "sim_continuous_batching_i2_171601"
+      ]
+    },
+    "int8": {
+      "config": "int8",
+      "description": "Continuous batching + INT8 weight quantization",
+      "simulated": true,
+      "calibration_hardware": "NVIDIA A10G 24GB",
+      "calibration_model": "meta-llama/Llama-3.2-3B",
+      "n_iterations": 3,
+      "n_requests_per_iteration": 200,
+      "rate_req_per_s": 20.0,
+      "seed": 42,
+      "gpu_memory_gb": 6.8,
+      "aggregated_results": {
+        "throughput_tok_per_s": {
+          "mean": 1050.97,
+          "std": 16.64,
+          "values": [
+            1032.25,
+            1072.67,
+            1047.99
+          ]
+        },
+        "ttft_ms": {
+          "p50_mean": 41.99,
+          "p99_mean": 87.92,
+          "p99_values": [
+            81.58,
+            101.79,
+            80.38
+          ]
+        },
+        "tpot_ms": {
+          "p50_mean": 5.84,
+          "p99_mean": 9.65,
+          "p99_values": [
+            9.65,
+            9.24,
+            10.07
+          ]
+        }
+      },
+      "run_ids": [
+        "sim_int8_i0_985769",
+        "sim_int8_i1_253876",
+        "sim_int8_i2_441544"
+      ]
+    },
+    "int4": {
+      "config": "int4",
+      "description": "Continuous batching + INT4 weight quantization (GPTQ/AWQ)",
+      "simulated": true,
+      "calibration_hardware": "NVIDIA A10G 24GB",
+      "calibration_model": "meta-llama/Llama-3.2-3B",
+      "n_iterations": 3,
+      "n_requests_per_iteration": 200,
+      "rate_req_per_s": 20.0,
+      "seed": 42,
+      "gpu_memory_gb": 4.2,
+      "aggregated_results": {
+        "throughput_tok_per_s": {
+          "mean": 1281.19,
+          "std": 20.28,
+          "values": [
+            1258.37,
+            1307.64,
+            1277.56
+          ]
+        },
+        "ttft_ms": {
+          "p50_mean": 31.49,
+          "p99_mean": 64.74,
+          "p99_values": [
+            60.17,
+            74.78,
+            59.27
+          ]
+        },
+        "tpot_ms": {
+          "p50_mean": 4.34,
+          "p99_mean": 7.24,
+          "p99_values": [
+            7.24,
+            6.92,
+            7.57
+          ]
+        }
+      },
+      "run_ids": [
+        "sim_int4_i0_200489",
+        "sim_int4_i1_134655",
+        "sim_int4_i2_471512"
+      ]
+    },
+    "vllm": {
+      "config": "vllm",
+      "description": "vLLM reference (PagedAttention, continuous batching, optimized CUDA)",
+      "simulated": true,
+      "calibration_hardware": "NVIDIA A10G 24GB",
+      "calibration_model": "meta-llama/Llama-3.2-3B",
+      "n_iterations": 3,
+      "n_requests_per_iteration": 200,
+      "rate_req_per_s": 20.0,
+      "seed": 42,
+      "gpu_memory_gb": 10.1,
+      "aggregated_results": {
+        "throughput_tok_per_s": {
+          "mean": 1451.34,
+          "std": 22.97,
+          "values": [
+            1425.49,
+            1481.31,
+            1447.23
+          ]
+        },
+        "ttft_ms": {
+          "p50_mean": 24.23,
+          "p99_mean": 51.92,
+          "p99_values": [
+            47.81,
+            60.68,
+            47.28
+          ]
+        },
+        "tpot_ms": {
+          "p50_mean": 3.7,
+          "p99_mean": 6.07,
+          "p99_values": [
+            6.07,
+            5.81,
+            6.34
+          ]
+        }
+      },
+      "run_ids": [
+        "sim_vllm_i0_924931",
+        "sim_vllm_i1_617697",
+        "sim_vllm_i2_142016"
+      ]
+    }
+  }
+}

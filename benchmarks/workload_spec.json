@@ -1,0 +1,15 @@
+{
+  "description": "Default workload specification for Inferna benchmarks. Fixed across all configurations for fair comparison per docs/BENCHMARKING.md §3.",
+  "n_requests": 100,
+  "arrival_pattern": "poisson",
+  "rate_per_sec": 10.0,
+  "seed": 42,
+  "concurrency": 32,
+  "prompt_len_min": 10,
+  "prompt_len_max": 500,
+  "prompt_len_distribution": "mixture: 50% short (10-50), 30% medium (50-200), 20% long (200-500)",
+  "output_len_min": 10,
+  "output_len_max": 256,
+  "output_len_distribution": "mixture: 50% short (10-50), 30% medium (50-128), 20% long (128-256)",
+  "notes": "Same random seed used across all configurations so identical simulated requests hit every config — this is what makes the comparison fair."
+}

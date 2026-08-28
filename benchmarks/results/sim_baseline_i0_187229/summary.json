@@ -1,0 +1,28 @@
+{
+  "run_id": "sim_baseline_i0_187229",
+  "config": "baseline",
+  "simulated": true,
+  "timestamp": "2026-08-26T22:42:49+0530",
+  "duration_s": 13.05,
+  "n_requests": 200,
+  "n_completed": 200,
+  "n_failed": 0,
+  "throughput_tok_per_s": 176.96,
+  "total_tokens_generated": 11691,
+  "gpu_memory_gb": 7.2,
+  "ttft_ms": {
+    "p50": 196.86,
+    "p90": 275.34,
+    "p99": 393.03
+  },
+  "tpot_ms": {
+    "p50": 16.39,
+    "p90": 21.13,
+    "p99": 25.41
+  },
+  "total_latency_ms": {
+    "p50": 857.13,
+    "p90": 2423.3,
+    "p99": 4533.01
+  }
+}

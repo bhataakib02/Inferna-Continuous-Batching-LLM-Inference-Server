@@ -1,0 +1,6 @@
+{
+  "title": "Inferna — Inference Server",
+  "description": "Continuous-batching LLM inference server monitoring dashboard",
+  "panels": [],
+  "__comment": "TODO: populate with panels per docs/MONITORING.md §2"
+}

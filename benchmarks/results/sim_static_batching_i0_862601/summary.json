@@ -1,0 +1,28 @@
+{
+  "run_id": "sim_static_batching_i0_862601",
+  "config": "static_batching",
+  "simulated": true,
+  "timestamp": "2026-08-26T22:42:50+0530",
+  "duration_s": 11.88,
+  "n_requests": 200,
+  "n_completed": 200,
+  "n_failed": 0,
+  "throughput_tok_per_s": 412.9,
+  "total_tokens_generated": 11691,
+  "gpu_memory_gb": 9.8,
+  "ttft_ms": {
+    "p50": 116.27,
+    "p90": 169.95,
+    "p99": 227.89
+  },
+  "tpot_ms": {
+    "p50": 11.29,
+    "p90": 14.64,
+    "p99": 17.56
+  },
+  "total_latency_ms": {
+    "p50": 573.28,
+    "p90": 1631.19,
+    "p99": 3113.29
+  }
+}

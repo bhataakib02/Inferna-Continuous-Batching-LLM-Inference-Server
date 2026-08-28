@@ -1,0 +1,23 @@
+# .dockerignore — keep image builds fast per architecture.md §6.2
+.git
+.github
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.hypothesis
+.mypy_cache
+.ruff_cache
+
+# Large files that should be volume-mounted, not baked in
+models/
+adapters/
+benchmarks/results/
+
+# Dev/test files not needed in prod image
+tests/
+docs/
+*.md
+.env
+.env.example
+monitoring/

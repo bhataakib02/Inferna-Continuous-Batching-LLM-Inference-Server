@@ -1,0 +1,28 @@
+{
+  "run_id": "sim_vllm_i0_924931",
+  "config": "vllm",
+  "simulated": true,
+  "timestamp": "2026-08-26T22:42:51+0530",
+  "duration_s": 10.26,
+  "n_requests": 200,
+  "n_completed": 200,
+  "n_failed": 0,
+  "throughput_tok_per_s": 1425.49,
+  "total_tokens_generated": 11691,
+  "gpu_memory_gb": 10.1,
+  "ttft_ms": {
+    "p50": 23.72,
+    "p90": 33.25,
+    "p99": 47.81
+  },
+  "tpot_ms": {
+    "p50": 3.75,
+    "p90": 4.97,
+    "p99": 6.07
+  },
+  "total_latency_ms": {
+    "p50": 173.8,
+    "p90": 542.18,
+    "p99": 1030.53
+  }
+}
