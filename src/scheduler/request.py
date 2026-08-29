@@ -44,6 +44,11 @@ class Sequence:
     sampling_params: SamplingParams = field(default_factory=SamplingParams)
     arrival_time: float = 0.0
     first_token_time: float | None = None
+    # Cancellation is NOT a new state: a cancelled sequence is terminal via the
+    # existing FINISHED state, with this flag distinguishing the finish reason.
+    # This keeps a single terminal path (eviction/free) rather than a second
+    # cancellation state machine.
+    cancelled: bool = False
 
     def is_finished(self) -> bool:
         """Returns True if state is FINISHED or FAILED."""
@@ -108,3 +113,12 @@ class Sequence:
     def mark_failed(self) -> None:
         """Transition: any → FAILED."""
         self.state = SequenceState.FAILED
+
+    def mark_cancelled(self) -> None:
+        """Cancel: transition to the existing terminal FINISHED state and record
+        that the reason was cancellation. Does NOT introduce a new state — the
+        normal eviction/free path handles a cancelled sequence exactly like any
+        other finished one. Idempotent-safe: calling twice leaves it FINISHED +
+        cancelled."""
+        self.state = SequenceState.FINISHED
+        self.cancelled = True
