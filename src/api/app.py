@@ -23,8 +23,25 @@ from ..scheduler.scheduler import Scheduler
 from ..scheduler.policy import FIFOPolicy
 from ..kv_cache.manager import KVCacheManager
 from ..engine.worker import WorkerLoop, TokenEvent
+from contextlib import asynccontextmanager
 
-app = FastAPI(title="Inferna", description="Continuous-Batching LLM Inference Server")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Preload engine and start worker loop on server startup if MODEL_PATH is set."""
+    if os.environ.get("MODEL_PATH"):
+        try:
+            get_worker()
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"Startup engine initialization deferred: {e}")
+    yield
+    global _worker
+    if _worker is not None:
+        _worker.stop()
+
+
+app = FastAPI(title="Inferna", description="Continuous-Batching LLM Inference Server", lifespan=lifespan)
 
 # ─── Globals ───────────────────────────────────────────────────────────────────
 _engine = None
@@ -51,16 +68,40 @@ def get_engine():
 
 
 def get_scheduler() -> Scheduler:
-    """Returns the scheduler singleton, creating it on first access."""
+    """Returns the scheduler singleton, creating it on first access.
+
+    Phase 4 Step 4A-pre: the scheduler depends on the tensor-free KVCapacityView
+    contract. The single physical source of truth is the engine's PagedKVCache.
+    If the engine is ALREADY built, its ``paged_cache`` is used directly as the
+    capacity view. Otherwise a delegating KVCacheManager (tensor-free counter
+    view) is used as a placeholder and ``get_worker`` rebinds the scheduler to
+    the engine's physical cache once the engine exists — so there is exactly one
+    physical free list in the running server. ``get_scheduler`` does NOT force
+    engine construction (that would perturb tests that inject their own engine).
+    The scheduler never imports the engine or tensors.
+    """
     global _scheduler
     if _scheduler is None:
         block_size = int(os.environ.get("BLOCK_SIZE", "16"))
         total_pages = int(os.environ.get("TOTAL_KV_PAGES", "1024"))
         max_batch_size = int(os.environ.get("MAX_BATCH_SIZE", "32"))
+        generation_reserve_blocks = int(os.environ.get("KV_GENERATION_RESERVE_BLOCKS", "0"))
 
-        kv_manager = KVCacheManager(total_pages=total_pages, block_size=block_size)
+        # Use the physical cache as the capacity view IF the engine is already
+        # loaded; otherwise a tensor-free placeholder that get_worker rebinds.
+        capacity_view = None
+        if _engine is not None and getattr(_engine, "paged_cache", None) is not None:
+            capacity_view = _engine.paged_cache
+        if capacity_view is None:
+            capacity_view = KVCacheManager(total_pages=total_pages, block_size=block_size)
+
         policy = FIFOPolicy()
-        _scheduler = Scheduler(kv_manager=kv_manager, policy=policy, max_batch_size=max_batch_size)
+        _scheduler = Scheduler(
+            capacity=capacity_view,
+            policy=policy,
+            max_batch_size=max_batch_size,
+            generation_reserve_blocks=generation_reserve_blocks,
+        )
     return _scheduler
 
 
@@ -70,6 +111,14 @@ def get_worker() -> WorkerLoop:
     if _worker is None:
         engine = get_engine()
         scheduler = get_scheduler()
+        # Single physical source of truth: rebind the scheduler's capacity view
+        # to the engine's real PagedKVCache (in case the scheduler was created
+        # before the engine existed and got a placeholder counter view). There is
+        # then exactly ONE physical free list. Tensor-free from the scheduler's
+        # perspective: it only sees the KVCapacityView surface.
+        if engine.paged_cache is not None:
+            scheduler.capacity = engine.paged_cache
+            scheduler.kv_manager = engine.paged_cache
         # Ensure physical KV blocks are released when the scheduler evicts a
         # completed/failed sequence.
         scheduler.on_evict = engine.evict_kv_cache
@@ -165,6 +214,8 @@ async def generate(req: GenerateRequest, _auth=Depends(verify_api_key)) -> Respo
     queue_max_depth = int(os.environ.get("QUEUE_MAX_DEPTH", "256"))
     scheduler = get_scheduler()
     if scheduler.pending_queue_depth() >= queue_max_depth:
+        from ..metrics.exporter import record_rejected
+        record_rejected()
         raise HTTPException(
             status_code=429,
             detail="Server at capacity. Please retry later.",
@@ -240,6 +291,9 @@ async def _handle_non_streaming(
             total_latency_ms=round(total_latency_ms, 2),
         )
     finally:
+        # Ensure the sequence is not left active if the client went away or the
+        # wait timed out; cancel is idempotent/no-op if already completed.
+        scheduler.cancel(sequence.id)
         worker.unregister_sequence(sequence.id)
 
 
@@ -275,6 +329,10 @@ async def _handle_streaming(
                     yield f"data: {json.dumps({'token': event.token_text, 'index': index})}\n\n"
                     index += 1
         finally:
+            # Client disconnected or stream ended: cancel the sequence so its
+            # physical KV blocks are released promptly rather than lingering
+            # until natural completion (Phase 3 Step 4).
+            scheduler.cancel(sequence.id)
             worker.unregister_sequence(sequence.id)
 
     return StreamingResponse(
@@ -318,10 +376,17 @@ async def metrics() -> Response:
         kv_utilization_gauge_set(paged.utilization())
         kv_pages_set(allocated, paged.num_free_blocks())
     elif _scheduler is not None:
-        mgr = _scheduler.kv_manager
-        allocated = mgr.total_pages - mgr.num_free_pages()
-        kv_utilization_gauge_set(mgr.utilization())
-        kv_pages_set(allocated, mgr.num_free_pages())
+        # Fallback: the scheduler's capacity view. It may be a delegating
+        # KVCacheManager (has total_pages/num_free_pages/utilization) or, if the
+        # engine loaded but the isinstance check above didn't match, a physical
+        # cache. Read defensively via the common capacity surface.
+        view = _scheduler.kv_manager
+        free = view.free_blocks() if hasattr(view, "free_blocks") else getattr(view, "num_free_pages", lambda: 0)()
+        total = getattr(view, "total_pages", None) or getattr(view, "num_blocks", 0)
+        allocated = max(0, total - free)
+        util = getattr(view, "utilization", lambda: (allocated / total if total else 0.0))()
+        kv_utilization_gauge_set(util)
+        kv_pages_set(allocated, free)
 
     # Real GPU memory only when CUDA is genuinely available.
     try:

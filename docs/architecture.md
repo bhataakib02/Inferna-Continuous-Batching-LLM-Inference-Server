@@ -211,3 +211,92 @@ current implementation, ownership is split for clarity:
 When the Scheduler evicts a finished sequence it frees its accounting pages and
 invokes an `on_evict` callback that releases the sequence's physical blocks in
 the engine's `PagedKVCache`, so the two stay consistent.
+
+### 11.5 Phase 2 — physical KV hardening (ownership, lifecycle, contracts)
+
+Phase 2 did not rewrite the storage layer (§11.3); it hardened and verified it
+and made the logical→physical mapping explicitly inspectable. Nothing about
+GPU, PagedAttention kernels, vLLM, quantization, frontend, or deployment
+changed.
+
+**Physical tensor layout (authoritative).** Per layer, K and V are each stored
+as one dense tensor of shape `(num_blocks, block_size, num_heads, head_dim)` on
+the model's device and dtype. A *physical block id* is an index into the first
+dimension. Logical token position `t` of a sequence lives at
+`block_table[t // block_size]`, slot `t % block_size`. Dimensions
+(`num_layers`, `num_key_value_heads` — falling back to `num_attention_heads`,
+`head_dim`) are derived from the loaded model config, never hard-coded; GQA
+(fewer KV heads than attention heads) is supported.
+
+**Logical → physical mapping.** Each sequence owns an ordered block table
+(`sequence_id -> [physical_block_id, ...]`). Allocation pops from a free list;
+because it pops from the end, block ids are naturally non-contiguous, so tests
+cannot pass merely because allocation happened to be identity-mapped.
+
+**Ownership / introspection API (Phase 2 §8).** A reverse map
+`physical_block_id -> (sequence_id, logical_index)` is maintained in lockstep
+with the block tables under the cache lock. It backs:
+`is_allocated(block)`, `owner_of(block)`, `logical_index_of(block)`,
+`physical_for_logical(seq, logical_index)`, `ownership_map()`, and the
+storage-identity instrumentation `storage_data_ptr(layer, k|v)` /
+`physical_block_view(layer, block, k|v)` and `describe()`.
+
+**Single source of truth.** The physical blocks in `PagedKVCache` are the *only*
+authoritative KV state. The `DynamicCache` assembled in `_assemble_batched_cache`
+is a transient, per-step contiguous *view* gathered from those blocks to feed
+stock HF attention; it is discarded after the forward pass. After each pass only
+the *new* token's KV slice is extracted from the model output and written back
+into physical blocks via `append()`. There is no second persistent KV copy and
+no synchronization problem: reads gather from blocks, writes go to blocks,
+release/reuse operate on blocks.
+
+**Lifecycle (all transitions observable/testable).**
+`ALLOCATE → WRITE (append) → READ (gather) → APPEND (grow) → ALLOCATE MORE
+BLOCKS (auto via ensure_capacity) → READ → FINISH → RELEASE (free) → REUSE`.
+The accounting invariant `free + Σ owned == num_blocks` and
+`len(ownership_map) == owned` holds after every mutation (verified by a
+lifecycle test).
+
+**Contracts (chosen and documented).**
+* *Double-free* (§10): **idempotent no-op**. `free()` on an unknown/already-freed
+  sequence does nothing (never corrupts allocator state).
+* *Use-after-free*: `append()`/`gather()` on a freed sequence raise
+  `PagedKVCacheError`.
+* *Invalid block* (§11): a structurally invalid block id (negative,
+  `>= num_blocks`, or a `bool`) raises `PagedKVCacheError` from any ownership
+  query; an out-of-range logical index or unknown sequence likewise raises.
+* *Capacity* (§7): finite, bounded by `num_blocks`; over-allocation raises
+  rather than silently growing.
+* *Partial final block* (§15): `gather()` returns exactly `sequence_length`
+  tokens, never padded phantom tokens.
+
+**Concurrency model (§23).** `PagedKVCache` guards all allocator/table mutations
+with a single `threading.RLock`. In the current architecture the worker loop is
+strictly single-threaded (one background thread drives all prefill/decode/evict
+via the scheduler), so contention does not arise in practice; the lock is a
+low-cost correctness guarantee that keeps the reverse map and block tables
+mutually consistent, and makes the class safe to call from tests and any future
+multi-threaded caller without further changes.
+
+**Verification.** `tests/unit/test_paged_kv_physical_phase2.py` inspects the
+actual backing storage (known-value writes read back through
+`physical_block_view`, storage identity via `data_ptr`, forced fragmentation,
+cross-sequence isolation with block reuse) rather than only return values.
+`tests/integration/test_physical_kv_integration_phase2.py` proves with a real
+`gpt2` that batched generation routed through physical KV equals isolated
+single-sequence greedy generation, and that generation after physical-block
+reuse remains correct.
+
+**On `src/kv_cache/page.py` (Phase 2 §24).** Intentionally absent. The block
+pool is the dense tensors above plus integer block tables and an integer
+reverse map — the standard block-pool representation with O(1) lookup and no
+per-token Python object overhead. A per-block `Page`/`PhysicalBlock` object
+would add allocation cost and a second place for state to drift out of sync; the
+ownership data it might carry is exposed by explicit methods instead. See the
+`paged_cache.py` module docstring.
+
+**Still out of scope after Phase 2 (for Phase 3+).** In-kernel PagedAttention
+(attention computed directly over non-contiguous blocks without the gather
+bridge); prefix/block sharing across sequences (copy-on-write); block swapping
+to host/disk under pressure; and any GPU performance measurement. The contiguous
+gather at the model boundary remains the documented limitation from §11.3.

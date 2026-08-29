@@ -108,14 +108,91 @@ tokens_generated_total = Counter(
     registry=REGISTRY,
 )
 
+# ── Phase 3 Step 4: lifecycle / KV / step-latency instrumentation ─────────────
+# All added to the SAME REGISTRY — no second metrics system.
+
+kv_blocks_allocated_total = Counter(
+    "inferna_kv_blocks_allocated_total",
+    "Cumulative physical KV blocks allocated (net, per worker step)",
+    registry=REGISTRY,
+)
+
+kv_blocks_freed_total = Counter(
+    "inferna_kv_blocks_freed_total",
+    "Cumulative physical KV blocks released (net, per worker step)",
+    registry=REGISTRY,
+)
+
+allocation_failures_total = Counter(
+    "inferna_allocation_failures_total",
+    "Cumulative physical KV allocation failures (capacity exhaustion)",
+    registry=REGISTRY,
+)
+
+prefill_step_latency = Histogram(
+    "inferna_prefill_step_ms",
+    "Latency of one batched prefill step (ms)",
+    buckets=LATENCY_BUCKETS,
+    registry=REGISTRY,
+)
+
+decode_step_latency = Histogram(
+    "inferna_decode_step_ms",
+    "Latency of one batched decode step (ms)",
+    buckets=LATENCY_BUCKETS,
+    registry=REGISTRY,
+)
+
 
 # ─── Recording functions (called by Scheduler/API layer) ──────────────────────
 
 
 def record_request_start(seq: Sequence) -> None:
     """Records that a new request has entered the system."""
-    # Increment a pending counter or just note arrival — nothing to histogram yet
-    pass
+    requests_total.labels(status="received").inc()
+
+
+def record_rejected() -> None:
+    """Records a request rejected at admission (e.g. 400 invalid / 429 backpressure)."""
+    requests_total.labels(status="rejected").inc()
+
+
+def record_cancelled() -> None:
+    """Records a request cancelled (client disconnect or explicit cancel)."""
+    requests_total.labels(status="cancelled").inc()
+
+
+def record_allocation_failure() -> None:
+    """Records a physical KV allocation failure (capacity exhaustion)."""
+    allocation_failures_total.inc()
+
+
+def record_blocks_allocated(n: int) -> None:
+    """Records physical KV blocks allocated this step (n >= 0)."""
+    if n > 0:
+        kv_blocks_allocated_total.inc(n)
+
+
+def record_blocks_freed(n: int) -> None:
+    """Records physical KV blocks freed this step (n >= 0)."""
+    if n > 0:
+        kv_blocks_freed_total.inc(n)
+
+
+def record_prefill_step(ms: float) -> None:
+    """Records the latency of one batched prefill step (ms)."""
+    prefill_step_latency.observe(ms)
+
+
+def record_decode_step(ms: float) -> None:
+    """Records the latency of one batched decode step (ms)."""
+    decode_step_latency.observe(ms)
+
+
+def record_tokens_generated(n: int) -> None:
+    """Increments the cumulative generated-token counter by n."""
+    if n > 0:
+        tokens_generated_total.inc(n)
 
 
 def record_first_token(seq: Sequence) -> None:
@@ -126,16 +203,30 @@ def record_first_token(seq: Sequence) -> None:
 
 
 def record_completion(seq: Sequence) -> None:
-    """Updates Prometheus histograms: ttft_ms, tpot_ms, total_latency_ms,
-    and increments completed_requests_total counter."""
+    """Records terminal request metrics: total latency, TTFT, TPOT, and the
+    request-outcome counter.
+
+    Measurement-contract notes (docs/phase3_measurement_contract.md):
+      * TTFT and TPOT here are WALL-CLOCK (arrival→first-token, first-token→last).
+      * This function is the SINGLE observer of ttft/tpot/total-latency histograms
+        for a completed request. ``record_first_token`` is intentionally NOT also
+        wired for the histogram, to avoid double-observation.
+      * It does NOT increment ``tokens_generated_total`` — that counter is owned
+        exclusively by the worker's per-step precise count
+        (``record_tokens_generated``) to avoid double-counting.
+      * Cancelled sequences are terminal via FINISHED but are NOT completions;
+        they are counted by ``record_cancelled`` and skipped here.
+    """
+    # A cancelled sequence is FINISHED-but-cancelled; do not count it as a
+    # completion (the worker routes it to record_cancelled instead).
+    if getattr(seq, "cancelled", False):
+        return
+
     now = time.time()
     total_ms = (now - seq.arrival_time) * 1000.0
-
-    # Total latency
     total_latency_histogram.labels(quantization="fp16").observe(total_ms)
 
-    # TTFT (if not already recorded)
-    if seq.first_token_time is not None:
+    if seq.first_token_time is not None and seq.arrival_time > 0:
         ttft_ms = (seq.first_token_time - seq.arrival_time) * 1000.0
         ttft_histogram.labels(quantization="fp16").observe(ttft_ms)
 
@@ -146,10 +237,7 @@ def record_completion(seq: Sequence) -> None:
             tpot_ms = decode_time_ms / (n_tokens - 1)
             tpot_histogram.labels(quantization="fp16").observe(tpot_ms)
 
-    # Tokens generated
-    tokens_generated_total.inc(len(seq.generated_tokens))
-
-    # Request outcome
+    # Request outcome (tokens_generated_total is intentionally NOT touched here).
     if seq.state.value == "finished":
         requests_total.labels(status="completed").inc()
     elif seq.state.value == "failed":
