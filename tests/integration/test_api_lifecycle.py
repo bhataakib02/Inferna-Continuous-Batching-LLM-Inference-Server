@@ -138,7 +138,12 @@ def client_with_worker(mock_engine):
         yield test_client
 
     worker._running = False
-    worker._thread.join(timeout=2.0)
+    # The app lifespan shutdown (on TestClient context exit) may already have
+    # called _worker.stop(), which nulls worker._thread. Join defensively only if
+    # the thread still exists. (Fixture-only concern; unrelated to Step 4A-pre.)
+    thread = worker._thread
+    if thread is not None:
+        thread.join(timeout=2.0)
     reset_engine()
 
 
