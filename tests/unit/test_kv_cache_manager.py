@@ -104,21 +104,48 @@ class TestKVCacheManagerAllocation:
         mgr.free("seq-1")
         assert mgr.utilization() == 0.25
 
-    def test_fragmentation_estimate(self):
-        """fragmentation_estimate() returns a value between 0 and 1."""
+    def test_fragmentation_estimate_removed_role_change(self):
+        """Phase 4 Step 4A-pre: KVCacheManager no longer owns a physical page
+        table, so the old ``fragmentation_estimate`` (which measured wasted slots
+        in partially-filled physical pages) no longer belongs here. Internal
+        fragmentation is a property of the PHYSICAL cache (PagedKVCache), which is
+        now the single source of truth. Assert the method is gone from this thin
+        delegating adapter."""
         mgr = KVCacheManager(total_pages=100, block_size=16)
-        assert mgr.fragmentation_estimate() == 0.0
-
-        mgr.allocate("seq-1", 10)
-        frag = mgr.fragmentation_estimate()
-        assert 0.0 <= frag <= 1.0
+        assert not hasattr(mgr, "fragmentation_estimate"), (
+            "fragmentation_estimate should have moved out of the accounting adapter"
+        )
 
 
 class TestKVCacheManagerInvariants:
-    def test_page_conservation_invariant(self):
-        """After any sequence of random alloc/free operations,
-        len(free_pages) + sum(len(v) for v in page_table.values()) == total_pages.
-        Property-based test using hypothesis."""
+    """Phase 4 Step 4A-pre role change: KVCacheManager is a thin, tensor-free
+    delegating capacity view. It owns NO independent physical free list and NO
+    physical page namespace — those belong solely to PagedKVCache (the single
+    source of truth). The physical uniqueness / no-overlap / conservation
+    invariants are therefore tested against the REAL physical cache in
+    tests/unit/test_paged_kv_physical_phase2.py, not here.
+
+    Here we assert the NEW ownership model: the manager exposes no ``free_pages``
+    / ``page_table`` internals, and its capacity queries delegate to the backing
+    KVCapacityView (a count-only fallback view when no physical cache is given).
+    """
+
+    def test_no_independent_physical_free_list(self):
+        """The manager must NOT resurrect an independent physical free list /
+        page table. Those attributes are removed; capacity comes from the backing
+        view only."""
+        mgr = KVCacheManager(total_pages=20, block_size=16)
+        assert not hasattr(mgr, "free_pages"), "manager must not own a physical free list"
+        assert not hasattr(mgr, "page_table"), "manager must not own a physical page table"
+        # It IS a tensor-free capacity view.
+        from src.kv_cache.capacity import KVCapacityView
+        assert isinstance(mgr, KVCapacityView)
+
+    def test_capacity_accounting_conserved_via_backing_view(self):
+        """With the count-only fallback view, admission-time accounting is
+        conserved: free_blocks + recorded-allocations == total, after any
+        alloc/free sequence. This models capacity semantics WITHOUT a physical
+        block namespace. Property-based (hypothesis)."""
         from hypothesis import given, settings, HealthCheck
         from hypothesis import strategies as st
 
@@ -126,8 +153,8 @@ class TestKVCacheManagerInvariants:
             ops=st.lists(
                 st.tuples(
                     st.sampled_from(["alloc", "free"]),
-                    st.integers(min_value=0, max_value=9),  # sequence index
-                    st.integers(min_value=1, max_value=5),  # pages to alloc
+                    st.integers(min_value=0, max_value=9),
+                    st.integers(min_value=1, max_value=5),
                 ),
                 min_size=10,
                 max_size=50,
@@ -136,51 +163,38 @@ class TestKVCacheManagerInvariants:
         @settings(max_examples=50, suppress_health_check=[HealthCheck.too_slow])
         def check_invariant(ops):
             mgr = KVCacheManager(total_pages=50, block_size=16)
-
+            recorded: dict[str, int] = {}
             for op_type, seq_idx, n_pages in ops:
                 seq_id = f"seq-{seq_idx}"
                 if op_type == "alloc":
-                    if mgr.can_allocate(n_pages):
+                    if mgr.can_allocate(n_pages) and seq_id not in recorded:
                         mgr.allocate(seq_id, n_pages)
+                        recorded[seq_id] = n_pages
                 else:
                     mgr.free(seq_id)
-
-                # Invariant must hold after every operation
-                total_in_table = sum(len(v) for v in mgr.page_table.values())
-                assert len(mgr.free_pages) + total_in_table == mgr.total_pages
+                    recorded.pop(seq_id, None)
+                # Conservation of the count-only accounting.
+                assert mgr.free_blocks() + sum(recorded.values()) == mgr.total_pages
 
         check_invariant()
 
-    def test_no_page_in_both_free_and_table(self):
-        """A page ID is never in both the free list and any page-table entry."""
-        mgr = KVCacheManager(total_pages=20, block_size=16)
+    def test_physical_namespace_lives_in_paged_cache(self):
+        """The physical block namespace / uniqueness invariant is owned by
+        PagedKVCache, not the manager. Sanity-check that a manager backed by a
+        real PagedKVCache delegates capacity to it and holds no separate list."""
+        import pytest as _pytest
+        torch = _pytest.importorskip("torch")
+        from src.kv_cache.paged_cache import PagedKVCache
 
-        mgr.allocate("seq-1", 5)
-        mgr.allocate("seq-2", 3)
-
-        # Check: no overlap between free list and allocated pages
-        free_set = set(mgr.free_pages)
-        for pages in mgr.page_table.values():
-            for page_id in pages:
-                assert page_id not in free_set
-
-        # After freeing, pages return to free list
-        mgr.free("seq-1")
-        free_set = set(mgr.free_pages)
-        for pages in mgr.page_table.values():
-            for page_id in pages:
-                assert page_id not in free_set
-
-    def test_allocated_pages_are_unique_across_sequences(self):
-        """No two sequences share the same page ID."""
-        mgr = KVCacheManager(total_pages=50, block_size=16)
-
-        mgr.allocate("seq-1", 5)
-        mgr.allocate("seq-2", 5)
-        mgr.allocate("seq-3", 5)
-
-        all_pages: list[int] = []
-        for pages in mgr.page_table.values():
-            all_pages.extend(pages)
-
-        assert len(all_pages) == len(set(all_pages))
+        pc = PagedKVCache(num_layers=1, num_blocks=20, block_size=16,
+                          num_heads=1, head_dim=4)
+        mgr = KVCacheManager(total_pages=20, block_size=16, capacity=pc)
+        # Manager free count == physical free count (single source of truth).
+        assert mgr.free_blocks() == pc.free_blocks() == 20
+        pc.allocate("seq-1", 5)
+        assert mgr.free_blocks() == pc.free_blocks() == 15
+        # Physical uniqueness is enforced by PagedKVCache itself.
+        pc.allocate("seq-2", 3)
+        a = set(pc.blocks_for_sequence("seq-1"))
+        b = set(pc.blocks_for_sequence("seq-2"))
+        assert a.isdisjoint(b)
